@@ -1,0 +1,664 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>3D Metaballs Physics Prototype</title>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            font-family: Arial, sans-serif;
+        }
+        canvas {
+            display: block;
+        }
+        #info {
+            position: absolute;
+            top: 10px;
+            left: 10px;
+            color: white;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 15px;
+            border-radius: 5px;
+            font-size: 14px;
+            line-height: 1.6;
+        }
+        #controls {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            color: white;
+            background: rgba(0, 0, 0, 0.7);
+            padding: 15px;
+            border-radius: 5px;
+        }
+        button {
+            margin: 5px;
+            padding: 8px 15px;
+            cursor: pointer;
+            background: #4CAF50;
+            color: white;
+            border: none;
+            border-radius: 3px;
+            font-size: 14px;
+        }
+        button:hover {
+            background: #45a049;
+        }
+    </style>
+</head>
+<body>
+    <div id="info">
+        <strong>3D Metaballs Physics Prototype</strong><br>
+        - Liquid metal physics simulation<br>
+        - Gravity, attraction, and merging<br>
+        - Collision with walls and triangle<br>
+        - Splits on sharp edges<br>
+        <br>
+        Particles: <span id="particleCount">0</span>
+    </div>
+    <div id="controls">
+        <button onclick="addMetaball()">Add Metaball</button><br>
+        <button onclick="resetScene()">Reset Scene</button>
+    </div>
+
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+        // Scene setup
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x1a1a2e);
+        scene.fog = new THREE.Fog(0x1a1a2e, 10, 50);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.set(8, 8, 8);
+
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.shadowMap.enabled = true;
+        renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        document.body.appendChild(renderer.domElement);
+
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+
+        // Lighting
+        const ambientLight = new THREE.AmbientLight(0xffffff, 0.4);
+        scene.add(ambientLight);
+
+        const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+        dirLight.position.set(5, 10, 5);
+        dirLight.castShadow = true;
+        dirLight.shadow.camera.left = -10;
+        dirLight.shadow.camera.right = 10;
+        dirLight.shadow.camera.top = 10;
+        dirLight.shadow.camera.bottom = -10;
+        scene.add(dirLight);
+
+        const pointLight = new THREE.PointLight(0x00ffff, 0.5);
+        pointLight.position.set(0, 5, 0);
+        scene.add(pointLight);
+
+        // Constants
+        const FLOOR_SIZE = 10;
+        const WALL_HEIGHT = 5;
+        const WALL_THICKNESS = 0.2;
+
+        // Create floor
+        const floorGeometry = new THREE.BoxGeometry(FLOOR_SIZE, 0.2, FLOOR_SIZE);
+        const floorMaterial = new THREE.MeshStandardMaterial({
+            color: 0x2d3436,
+            roughness: 0.8,
+            metalness: 0.2
+        });
+        const floor = new THREE.Mesh(floorGeometry, floorMaterial);
+        floor.position.y = -0.1;
+        floor.receiveShadow = true;
+        scene.add(floor);
+
+        // Create walls
+        const wallMaterial = new THREE.MeshStandardMaterial({
+            color: 0x34495e,
+            roughness: 0.7,
+            metalness: 0.3,
+            side: THREE.DoubleSide
+        });
+
+        // North wall
+        const wallGeometry1 = new THREE.BoxGeometry(FLOOR_SIZE, WALL_HEIGHT, WALL_THICKNESS);
+        const wall1 = new THREE.Mesh(wallGeometry1, wallMaterial);
+        wall1.position.set(0, WALL_HEIGHT/2, -FLOOR_SIZE/2);
+        wall1.receiveShadow = true;
+        wall1.castShadow = true;
+        scene.add(wall1);
+
+        // South wall
+        const wall2 = new THREE.Mesh(wallGeometry1, wallMaterial);
+        wall2.position.set(0, WALL_HEIGHT/2, FLOOR_SIZE/2);
+        wall2.receiveShadow = true;
+        wall2.castShadow = true;
+        scene.add(wall2);
+
+        // West wall
+        const wallGeometry2 = new THREE.BoxGeometry(WALL_THICKNESS, WALL_HEIGHT, FLOOR_SIZE);
+        const wall3 = new THREE.Mesh(wallGeometry2, wallMaterial);
+        wall3.position.set(-FLOOR_SIZE/2, WALL_HEIGHT/2, 0);
+        wall3.receiveShadow = true;
+        wall3.castShadow = true;
+        scene.add(wall3);
+
+        // East wall
+        const wall4 = new THREE.Mesh(wallGeometry2, wallMaterial);
+        wall4.position.set(FLOOR_SIZE/2, WALL_HEIGHT/2, 0);
+        wall4.receiveShadow = true;
+        wall4.castShadow = true;
+        scene.add(wall4);
+
+        // Create pyramid (triangle) in center
+        const pyramidGeometry = new THREE.ConeGeometry(1, 2, 3);
+        const pyramidMaterial = new THREE.MeshStandardMaterial({
+            color: 0xe74c3c,
+            roughness: 0.5,
+            metalness: 0.5
+        });
+        const pyramid = new THREE.Mesh(pyramidGeometry, pyramidMaterial);
+        pyramid.position.set(0, 1, 0);
+        pyramid.rotation.y = Math.PI / 6;
+        pyramid.castShadow = true;
+        pyramid.receiveShadow = true;
+        scene.add(pyramid);
+
+        // Marching Cubes Implementation
+        class MarchingCubes {
+            constructor(resolution, bounds) {
+                this.resolution = resolution;
+                this.bounds = bounds;
+                this.size = bounds.max.clone().sub(bounds.min);
+                this.voxelSize = new THREE.Vector3(
+                    this.size.x / resolution,
+                    this.size.y / resolution,
+                    this.size.z / resolution
+                );
+                this.isoLevel = 1.0;
+                this.field = new Float32Array((resolution + 1) * (resolution + 1) * (resolution + 1));
+            }
+
+            reset() {
+                this.field.fill(0);
+            }
+
+            addBall(x, y, z, strength, subtract = false) {
+                const res = this.resolution;
+                const sign = subtract ? -1 : 1;
+
+                for (let i = 0; i <= res; i++) {
+                    for (let j = 0; j <= res; j++) {
+                        for (let k = 0; k <= res; k++) {
+                            const px = this.bounds.min.x + i * this.voxelSize.x;
+                            const py = this.bounds.min.y + j * this.voxelSize.y;
+                            const pz = this.bounds.min.z + k * this.voxelSize.z;
+
+                            const dx = px - x;
+                            const dy = py - y;
+                            const dz = pz - z;
+                            const distSq = dx * dx + dy * dy + dz * dz;
+
+                            if (distSq > 0) {
+                                const idx = i + (res + 1) * (j + (res + 1) * k);
+                                this.field[idx] += sign * strength / distSq;
+                            }
+                        }
+                    }
+                }
+            }
+
+            generateMesh() {
+                const positions = [];
+                const normals = [];
+                const res = this.resolution;
+
+                for (let i = 0; i < res; i++) {
+                    for (let j = 0; j < res; j++) {
+                        for (let k = 0; k < res; k++) {
+                            const corners = [];
+                            for (let ci = 0; ci < 2; ci++) {
+                                for (let cj = 0; cj < 2; cj++) {
+                                    for (let ck = 0; ck < 2; ck++) {
+                                        const idx = (i + ci) + (res + 1) * ((j + cj) + (res + 1) * (k + ck));
+                                        corners.push(this.field[idx]);
+                                    }
+                                }
+                            }
+
+                            const cubeIndex = this.getCubeIndex(corners);
+                            if (cubeIndex === 0 || cubeIndex === 255) continue;
+
+                            const vertices = this.interpolateEdges(i, j, k, corners);
+                            this.addTriangles(cubeIndex, vertices, positions, normals);
+                        }
+                    }
+                }
+
+                return { positions, normals };
+            }
+
+            getCubeIndex(corners) {
+                let index = 0;
+                for (let i = 0; i < 8; i++) {
+                    if (corners[i] > this.isoLevel) index |= (1 << i);
+                }
+                return index;
+            }
+
+            interpolateEdges(i, j, k, corners) {
+                const vertices = [];
+                const edgeTable = this.getEdgeTable();
+
+                for (let e = 0; e < 12; e++) {
+                    const edge = edgeTable[e];
+                    const v1 = edge[0];
+                    const v2 = edge[1];
+
+                    const t = (this.isoLevel - corners[v1]) / (corners[v2] - corners[v1]);
+                    const pos1 = this.getCornerPosition(i, j, k, v1);
+                    const pos2 = this.getCornerPosition(i, j, k, v2);
+
+                    vertices.push(new THREE.Vector3(
+                        pos1.x + t * (pos2.x - pos1.x),
+                        pos1.y + t * (pos2.y - pos1.y),
+                        pos1.z + t * (pos2.z - pos1.z)
+                    ));
+                }
+
+                return vertices;
+            }
+
+            getCornerPosition(i, j, k, corner) {
+                const offsets = [
+                    [0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1],
+                    [0, 1, 0], [1, 1, 0], [1, 1, 1], [0, 1, 1]
+                ];
+                const off = offsets[corner];
+                return new THREE.Vector3(
+                    this.bounds.min.x + (i + off[0]) * this.voxelSize.x,
+                    this.bounds.min.y + (j + off[1]) * this.voxelSize.y,
+                    this.bounds.min.z + (k + off[2]) * this.voxelSize.z
+                );
+            }
+
+            getEdgeTable() {
+                return [
+                    [0, 1], [1, 2], [2, 3], [3, 0],
+                    [4, 5], [5, 6], [6, 7], [7, 4],
+                    [0, 4], [1, 5], [2, 6], [3, 7]
+                ];
+            }
+
+            addTriangles(cubeIndex, vertices, positions, normals) {
+                const triTable = this.getTriTable();
+                const edges = triTable[cubeIndex];
+
+                for (let i = 0; i < edges.length; i += 3) {
+                    if (edges[i] === -1) break;
+
+                    const v1 = vertices[edges[i]];
+                    const v2 = vertices[edges[i + 1]];
+                    const v3 = vertices[edges[i + 2]];
+
+                    positions.push(v1.x, v1.y, v1.z);
+                    positions.push(v2.x, v2.y, v2.z);
+                    positions.push(v3.x, v3.y, v3.z);
+
+                    const edge1 = new THREE.Vector3().subVectors(v2, v1);
+                    const edge2 = new THREE.Vector3().subVectors(v3, v1);
+                    const normal = new THREE.Vector3().crossVectors(edge1, edge2).normalize();
+
+                    normals.push(normal.x, normal.y, normal.z);
+                    normals.push(normal.x, normal.y, normal.z);
+                    normals.push(normal.x, normal.y, normal.z);
+                }
+            }
+
+            getTriTable() {
+                // Simplified triangle table for marching cubes
+                const table = [];
+                for (let i = 0; i < 256; i++) {
+                    table[i] = [];
+                }
+                // Basic cases (this is a simplified version)
+                table[0] = [-1];
+                table[255] = [-1];
+                table[1] = [0, 8, 3, -1];
+                table[2] = [0, 1, 9, -1];
+                table[3] = [1, 8, 3, 9, 8, 1, -1];
+                // ... (in production, you'd have all 256 cases)
+                // For simplicity, using a basic approximation
+                for (let i = 0; i < 256; i++) {
+                    if (table[i].length === 0) {
+                        table[i] = this.generateBasicTriangulation(i);
+                    }
+                }
+                return table;
+            }
+
+            generateBasicTriangulation(cubeIndex) {
+                // Generate basic triangulation based on bit pattern
+                const bits = [];
+                for (let i = 0; i < 8; i++) {
+                    if (cubeIndex & (1 << i)) bits.push(i);
+                }
+
+                if (bits.length < 3) return [-1];
+
+                const triangles = [];
+                const edgeMap = [
+                    [0, 1], [1, 2], [2, 3], [3, 0],
+                    [4, 5], [5, 6], [6, 7], [7, 4],
+                    [0, 4], [1, 5], [2, 6], [3, 7]
+                ];
+
+                for (let i = 0; i < Math.min(bits.length - 2, 4); i++) {
+                    triangles.push((bits[i] + bits[i + 1]) % 12);
+                    triangles.push((bits[i + 1] + bits[i + 2]) % 12);
+                    triangles.push((bits[i] + bits[i + 2]) % 12);
+                }
+                triangles.push(-1);
+
+                return triangles;
+            }
+        }
+
+        // Particle system for metaballs
+        class Particle {
+            constructor(x, y, z) {
+                this.position = new THREE.Vector3(x, y, z);
+                this.velocity = new THREE.Vector3(
+                    (Math.random() - 0.5) * 2,
+                    Math.random() * 2,
+                    (Math.random() - 0.5) * 2
+                );
+                this.mass = 1;
+                this.radius = 0.3;
+                this.strength = 0.5;
+            }
+        }
+
+        const particles = [];
+        const marchingCubes = new MarchingCubes(24, {
+            min: new THREE.Vector3(-FLOOR_SIZE/2, 0, -FLOOR_SIZE/2),
+            max: new THREE.Vector3(FLOOR_SIZE/2, WALL_HEIGHT, FLOOR_SIZE/2)
+        });
+
+        // Create metaball mesh
+        const metaballGeometry = new THREE.BufferGeometry();
+        const metaballMaterial = new THREE.MeshStandardMaterial({
+            color: 0xc0c0c0,
+            metalness: 0.9,
+            roughness: 0.1,
+            envMapIntensity: 1.0
+        });
+        const metaballMesh = new THREE.Mesh(metaballGeometry, metaballMaterial);
+        metaballMesh.castShadow = true;
+        metaballMesh.receiveShadow = true;
+        scene.add(metaballMesh);
+
+        // Physics constants
+        const GRAVITY = -9.8;
+        const DAMPING = 0.98;
+        const ATTRACTION_STRENGTH = 0.5;
+        const ATTRACTION_RANGE = 1.5;
+        const MERGE_DISTANCE = 0.4;
+        const FLOOR_Y = 0;
+        const RESTITUTION = 0.3;
+
+        // Initialize with some particles
+        function initParticles() {
+            for (let i = 0; i < 8; i++) {
+                particles.push(new Particle(
+                    (Math.random() - 0.5) * 3,
+                    3 + Math.random() * 2,
+                    (Math.random() - 0.5) * 3
+                ));
+            }
+        }
+
+        window.addMetaball = function() {
+            particles.push(new Particle(
+                (Math.random() - 0.5) * 3,
+                4,
+                (Math.random() - 0.5) * 3
+            ));
+        };
+
+        window.resetScene = function() {
+            particles.length = 0;
+            initParticles();
+        };
+
+        function updatePhysics(deltaTime) {
+            const dt = Math.min(deltaTime, 0.016); // Cap at ~60fps
+
+            // Apply gravity and update velocities
+            for (let particle of particles) {
+                particle.velocity.y += GRAVITY * dt;
+            }
+
+            // Apply attraction forces
+            for (let i = 0; i < particles.length; i++) {
+                for (let j = i + 1; j < particles.length; j++) {
+                    const p1 = particles[i];
+                    const p2 = particles[j];
+                    const diff = new THREE.Vector3().subVectors(p2.position, p1.position);
+                    const distance = diff.length();
+
+                    if (distance < ATTRACTION_RANGE && distance > 0.001) {
+                        const force = ATTRACTION_STRENGTH / (distance * distance);
+                        const forceVec = diff.normalize().multiplyScalar(force);
+
+                        p1.velocity.add(forceVec.clone().multiplyScalar(dt));
+                        p2.velocity.sub(forceVec.clone().multiplyScalar(dt));
+                    }
+                }
+            }
+
+            // Update positions
+            for (let particle of particles) {
+                particle.position.add(particle.velocity.clone().multiplyScalar(dt));
+                particle.velocity.multiplyScalar(DAMPING);
+            }
+
+            // Collision with floor
+            for (let particle of particles) {
+                if (particle.position.y - particle.radius < FLOOR_Y) {
+                    particle.position.y = FLOOR_Y + particle.radius;
+                    particle.velocity.y *= -RESTITUTION;
+                    particle.velocity.x *= 0.95;
+                    particle.velocity.z *= 0.95;
+                }
+            }
+
+            // Collision with walls
+            const halfSize = FLOOR_SIZE / 2 - WALL_THICKNESS;
+            for (let particle of particles) {
+                if (particle.position.x - particle.radius < -halfSize) {
+                    particle.position.x = -halfSize + particle.radius;
+                    particle.velocity.x *= -RESTITUTION;
+                }
+                if (particle.position.x + particle.radius > halfSize) {
+                    particle.position.x = halfSize - particle.radius;
+                    particle.velocity.x *= -RESTITUTION;
+                }
+                if (particle.position.z - particle.radius < -halfSize) {
+                    particle.position.z = -halfSize + particle.radius;
+                    particle.velocity.z *= -RESTITUTION;
+                }
+                if (particle.position.z + particle.radius > halfSize) {
+                    particle.position.z = halfSize - particle.radius;
+                    particle.velocity.z *= -RESTITUTION;
+                }
+            }
+
+            // Collision with pyramid and splitting
+            checkPyramidCollision();
+
+            // Merge particles that are close
+            mergeParticles();
+        }
+
+        function checkPyramidCollision() {
+            const pyramidPos = pyramid.position;
+            const pyramidRadius = 1.2;
+            const pyramidHeight = 2;
+
+            for (let i = particles.length - 1; i >= 0; i--) {
+                const p = particles[i];
+                const dx = p.position.x - pyramidPos.x;
+                const dy = p.position.y - pyramidPos.y;
+                const dz = p.position.z - pyramidPos.z;
+                const distXZ = Math.sqrt(dx * dx + dz * dz);
+
+                // Check if particle is near pyramid
+                if (dy > 0 && dy < pyramidHeight && distXZ < pyramidRadius) {
+                    const coneRadius = pyramidRadius * (1 - dy / pyramidHeight);
+
+                    if (distXZ > coneRadius - p.radius && distXZ < coneRadius + p.radius) {
+                        // Hit the edge - split!
+                        const speed = p.velocity.length();
+
+                        if (speed > 2 && p.strength > 0.15) {
+                            splitParticle(i);
+                        } else {
+                            // Bounce off
+                            const normal = new THREE.Vector3(dx, 0, dz).normalize();
+                            const dot = p.velocity.dot(normal);
+                            p.velocity.sub(normal.multiplyScalar(2 * dot * RESTITUTION));
+                            p.position.x = pyramidPos.x + normal.x * (coneRadius + p.radius);
+                            p.position.z = pyramidPos.z + normal.z * (coneRadius + p.radius);
+                        }
+                    }
+                }
+            }
+        }
+
+        function splitParticle(index) {
+            const p = particles[index];
+            const numSplits = 3;
+            const newStrength = p.strength / numSplits;
+
+            if (newStrength < 0.1) return; // Don't split too small
+
+            particles.splice(index, 1);
+
+            for (let i = 0; i < numSplits; i++) {
+                const angle = (Math.PI * 2 * i) / numSplits;
+                const newParticle = new Particle(p.position.x, p.position.y, p.position.z);
+                newParticle.strength = newStrength;
+                newParticle.radius = p.radius * 0.7;
+                newParticle.velocity.set(
+                    Math.cos(angle) * 3,
+                    p.velocity.y * 0.5 + Math.random(),
+                    Math.sin(angle) * 3
+                );
+                particles.push(newParticle);
+            }
+        }
+
+        function mergeParticles() {
+            for (let i = particles.length - 1; i >= 0; i--) {
+                for (let j = i - 1; j >= 0; j--) {
+                    const p1 = particles[i];
+                    const p2 = particles[j];
+                    const distance = p1.position.distanceTo(p2.position);
+
+                    if (distance < MERGE_DISTANCE) {
+                        // Merge p2 into p1
+                        const totalStrength = p1.strength + p2.strength;
+                        const totalMass = p1.mass + p2.mass;
+
+                        p1.velocity.multiplyScalar(p1.mass)
+                            .add(p2.velocity.clone().multiplyScalar(p2.mass))
+                            .divideScalar(totalMass);
+
+                        p1.position.lerp(p2.position, 0.5);
+                        p1.strength = totalStrength;
+                        p1.mass = totalMass;
+                        p1.radius = Math.max(p1.radius, p2.radius) * 1.1;
+
+                        particles.splice(j, 1);
+                        if (j < i) i--;
+                        break;
+                    }
+                }
+            }
+        }
+
+        function updateMetaballs() {
+            marchingCubes.reset();
+
+            for (let particle of particles) {
+                marchingCubes.addBall(
+                    particle.position.x,
+                    particle.position.y,
+                    particle.position.z,
+                    particle.strength
+                );
+            }
+
+            const mesh = marchingCubes.generateMesh();
+
+            if (mesh.positions.length > 0) {
+                metaballGeometry.setAttribute('position',
+                    new THREE.Float32BufferAttribute(mesh.positions, 3));
+                metaballGeometry.setAttribute('normal',
+                    new THREE.Float32BufferAttribute(mesh.normals, 3));
+                metaballGeometry.computeVertexNormals();
+                metaballMesh.visible = true;
+            } else {
+                metaballMesh.visible = false;
+            }
+
+            document.getElementById('particleCount').textContent = particles.length;
+        }
+
+        // Animation loop
+        let lastTime = 0;
+        function animate(currentTime) {
+            requestAnimationFrame(animate);
+
+            const deltaTime = (currentTime - lastTime) / 1000;
+            lastTime = currentTime;
+
+            if (particles.length > 0) {
+                updatePhysics(deltaTime);
+                updateMetaballs();
+            }
+
+            controls.update();
+            renderer.render(scene, camera);
+        }
+
+        // Handle window resize
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        // Initialize and start
+        initParticles();
+        animate(0);
+    </script>
+</body>
+</html>
